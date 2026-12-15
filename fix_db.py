@@ -87,11 +87,16 @@ class Stats:
         self.added = []
         self.skipped = []   # (id, reason)
         self.removed = []
+        self.repaired = []  # game ids with fixed rows
+        self.repair_lines = []
 
     def summary(self, dry_run):
         print("\n" + bold("=== Summary%s ===" % (" (dry run)" if dry_run else "")))
         print("  %s %d added   %s" % (green("+"), len(self.added), dim(", ".join(tag(g) for g in self.added))))
         print("  %s %d removed %s" % (yellow("-"), len(self.removed), dim(", ".join(tag(g) for g in self.removed))))
+        print("  %s %d repaired %s" % (green("~"), len(self.repaired), dim(", ".join(tag(g) for g in self.repaired))))
+        for line in self.repair_lines:
+            print("      %s" % line)
         print("  %s %d skipped" % (red("!"), len(self.skipped)))
         for gid, why in self.skipped:
             print("      %s: %s" % (red(tag(gid)), why))
@@ -219,6 +224,67 @@ def sync_missing(ftp, cur, tables, installed, cache, stats):
             stats.skipped.append((game_id, cusa.error))
 
 
+def repair_rows(ftp, cur, tables, installed, cache, stats, assume_yes, dry_run):
+    """Fix existing-but-broken rows (wrong/blank title, bad metadata path, hidden, size 0)
+    and add missing tbl_appinfo keys. Healthy rows and existing values are left alone."""
+    plans = []  # (tbl, game_id, {column: new value})
+    for gid in installed:
+        cusa = fetch_game_info(ftp, cache, gid)
+        if not cusa.is_usable:
+            continue
+        want_name, want_cid = cusa.sfo["TITLE"], cusa.sfo["CONTENT_ID"]
+        for tbl in tables:
+            cur.execute("SELECT titleName, contentId, metaDataPath, visible, contentSize "
+                        "FROM %s WHERE titleId = ?" % tbl, (gid,))
+            for name, cid, meta, visible, size in cur.fetchall():
+                fixes = {}
+                if name != want_name:
+                    fixes["titleName"] = want_name
+                if cid != want_cid:
+                    fixes["contentId"] = want_cid
+                if not meta:
+                    fixes["metaDataPath"] = "/user/appmeta/%s" % gid
+                if visible == 0:
+                    fixes["visible"] = 1
+                if not size:
+                    fixes["contentSize"] = str(cusa.size)
+                if fixes:
+                    plans.append((tbl, gid, fixes))
+
+    if plans and not dry_run and not confirm("Apply %d row repair(s)?" % len(plans), assume_yes):
+        print("Row repair skipped.")
+        plans = []
+
+    for tbl, gid, fixes in plans:
+        cols = sorted(fixes)
+        cur.execute("UPDATE %s SET %s WHERE titleId = ?" % (tbl, ", ".join("%s = ?" % c for c in cols)),
+                    [fixes[c] for c in cols] + [gid])
+        stats.repair_lines.append("%s %s: %s" % (tag(gid), tbl, ", ".join("%s=%r" % (c, fixes[c]) for c in cols)))
+        if gid not in stats.repaired:
+            stats.repaired.append(gid)
+
+    info_plans = []  # (game_id, [(titleid, key, val), ...])
+    for gid in installed:
+        cusa = cache.get(gid)
+        if not cusa or not cusa.is_usable:
+            continue
+        cur.execute("SELECT DISTINCT key FROM tbl_appinfo WHERE titleid = ?", (gid,))
+        have = set(r[0] for r in cur.fetchall())
+        items = appinfo.get_pseudo_appinfo(cusa.sfo, cusa.size)
+        missing = [(gid, k, v) for k, v in items.items() if k not in have]
+        if missing:
+            info_plans.append((gid, missing))
+
+    if info_plans and not dry_run and not confirm("Add missing tbl_appinfo keys for %d game(s)?" % len(info_plans), assume_yes):
+        info_plans = []
+
+    for gid, missing in info_plans:
+        cur.executemany("INSERT INTO tbl_appinfo (titleid, key, val) VALUES (?, ?, ?)", missing)
+        stats.repair_lines.append("%s tbl_appinfo: +%d missing key(s)" % (tag(gid), len(missing)))
+        if gid not in stats.repaired:
+            stats.repaired.append(gid)
+
+
 def bust_ghosts(cur, tables, installed, stats, assume_yes, dry_run):
     """Remove DB entries for CUSA games that are no longer installed."""
     ph = ",".join("?" * len(installed))
@@ -292,6 +358,7 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="show changes, do not upload")
     p.add_argument("--workdir", default="tmp", help="local scratch/backup folder")
     p.add_argument("--clean", action="store_true", help="remove ghost entries (games no longer installed)")
+    p.add_argument("--rebuild", action="store_true", help="repair broken rows and missing appinfo keys")
     p.add_argument("--report", action="store_true", help="print disk usage report")
     p.add_argument("--restore", nargs="?", const="latest", metavar="FILE",
                    help="upload a backup (default: latest) instead of syncing")
@@ -340,10 +407,12 @@ def main():
                 print("  " + tag(gid))
 
             sync_missing(ftp, cur, tables, installed, cache, stats)
+            if args.rebuild:
+                repair_rows(ftp, cur, tables, installed, cache, stats, args.yes, args.dry_run)
             if args.clean:
                 bust_ghosts(cur, tables, installed, stats, args.yes, args.dry_run)
 
-            changed = bool(stats.added or stats.removed)
+            changed = bool(stats.added or stats.removed or stats.repaired)
             if args.dry_run or not changed:
                 conn.rollback()
             else:

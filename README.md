@@ -18,6 +18,7 @@ The PS4's built-in database rebuilder tends to drop installed games from the hom
 ## Options
 - `--dry-run` show changes, upload nothing
 - `--clean` remove entries for games that are no longer installed (asks first, `-y` skips the prompt)
+- `--rebuild` repair broken entries (wrong/blank title, hidden, size 0) and add missing appinfo keys; healthy entries are left alone
 - `--report` print a size table of installed games
 - `--restore [FILE]` upload a backup (default: newest in `tmp/`)
 - `--port N` FTP port (default 2121)
