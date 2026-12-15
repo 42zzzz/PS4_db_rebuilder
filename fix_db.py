@@ -92,14 +92,16 @@ class Stats:
 
     def summary(self, dry_run):
         print("\n" + bold("=== Summary%s ===" % (" (dry run)" if dry_run else "")))
-        print("  %s %d added   %s" % (green("+"), len(self.added), dim(", ".join(tag(g) for g in self.added))))
-        print("  %s %d removed %s" % (yellow("-"), len(self.removed), dim(", ".join(tag(g) for g in self.removed))))
-        print("  %s %d repaired %s" % (green("~"), len(self.repaired), dim(", ".join(tag(g) for g in self.repaired))))
-        for line in self.repair_lines:
-            print("      %s" % line)
-        print("  %s %d skipped" % (red("!"), len(self.skipped)))
-        for gid, why in self.skipped:
-            print("      %s: %s" % (red(tag(gid)), why))
+        sections = (
+            (green("+"), "added", [tag(g) for g in self.added]),
+            (yellow("-"), "removed", [tag(g) for g in self.removed]),
+            (green("~"), "repaired", self.repair_lines),
+            (red("!"), "skipped", ["%s: %s" % (red(tag(g)), why) for g, why in self.skipped]),
+        )
+        for sym, label, lines in sections:
+            print("  %s %d %s" % (sym, len(lines), label))
+            for line in lines:
+                print("      %s" % line)
 
 
 def build_row(cusa):
@@ -299,7 +301,9 @@ def bust_ghosts(cur, tables, installed, stats, assume_yes, dry_run):
         print(green("No ghost entries."))
         return
     ghosts = sorted(ghosts)
-    print(yellow("Ghost entries (in DB, not installed): %s" % ", ".join(tag(g) for g in ghosts)))
+    print(yellow("Ghost entries (in DB, not installed):"))
+    for g in ghosts:
+        print("  " + tag(g))
     if not dry_run and not confirm("Delete these from app.db?", assume_yes):
         print("Ghost removal skipped.")
         return
@@ -402,7 +406,7 @@ def main():
             for gid in installed:
                 if gid not in NAMES:
                     fetch_game_info(ftp, cache, gid)
-            print("Installed games:")
+            print("Installed games (%d):" % len(installed))
             for gid in installed:
                 print("  " + tag(gid))
 
