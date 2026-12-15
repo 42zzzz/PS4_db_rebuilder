@@ -1,3 +1,5 @@
+from datetime import datetime
+
 _appinfo = {}
 
 _appinfo["#_access_index"] = "67"
@@ -37,30 +39,36 @@ _appinfo["_uninstallable"] = "1"
 _appinfo["_view_category"] = "0"
 _appinfo["_working_status"] = "0"
 
-def get_pseudo_appinfo(sfo, size) :
-	copy__appinfo = _appinfo
+# Fallbacks for param.sfo keys some games do not have.
+_SFO_DEFAULTS = {
+    "APP_TYPE": "0",
+    "APP_VER": "00.00",
+    "ATTRIBUTE": "0",
+    "CATEGORY": "gd",
+    "VERSION": "00.00",
+}
+_SFO_REQUIRED = ("CONTENT_ID", "TITLE", "TITLE_ID")
 
-	copy__appinfo["#_size"] = "%d" % size
-	copy__appinfo["_org_path"] = "/user/app/%s" % sfo["TITLE_ID"]
-	copy__appinfo["_metadata_path"] = "/user/appmeta/%s" % sfo["TITLE_ID"]
 
-	copy__appinfo["APP_TYPE"] = sfo["APP_TYPE"]
-	copy__appinfo["APP_VER"] = sfo["APP_VER"]
-	copy__appinfo["ATTRIBUTE"] = sfo["ATTRIBUTE"]
-	copy__appinfo["CATEGORY"] = sfo["CATEGORY"]
-	copy__appinfo["CONTENT_ID"] = sfo["CONTENT_ID"]
-	copy__appinfo["TITLE"] = sfo["TITLE"]
-	copy__appinfo["TITLE_ID"] = sfo["TITLE_ID"]
-	copy__appinfo["VERSION"] = sfo["VERSION"]
+def _now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
-	if(False) :
-		print("		%s" % copy__appinfo["APP_TYPE"])
-		print("		%s" % copy__appinfo["APP_VER"])
-		print("		%s" % copy__appinfo["ATTRIBUTE"])
-		print("		%s" % copy__appinfo["CATEGORY"])
-		print("		%s" % copy__appinfo["CONTENT_ID"])
-		print("		%s" % copy__appinfo["TITLE"])
-		print("		%s" % copy__appinfo["TITLE_ID"])
-		print("		%s" % copy__appinfo["VERSION"])
 
-	return copy__appinfo
+def get_pseudo_appinfo(sfo, size):
+    info = dict(_appinfo)
+
+    now = _now()
+    info["#_last_access_time"] = now
+    info["#_mtime"] = now
+
+    title_id = sfo["TITLE_ID"]
+    info["#_size"] = "%d" % size
+    info["_org_path"] = "/user/app/%s" % title_id
+    info["_metadata_path"] = "/user/appmeta/%s" % title_id
+
+    for key in _SFO_REQUIRED:
+        info[key] = sfo[key]
+    for key, default in _SFO_DEFAULTS.items():
+        info[key] = sfo[key] if key in sfo else default
+
+    return info
